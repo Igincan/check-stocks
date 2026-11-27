@@ -6,7 +6,7 @@ interface Report {
   text: string;
 }
 
-async function buildReport(): Promise<Report> {
+const buildReport = async (): Promise<Report> => {
   // TODO: replace with real stock checks
   const date = new Date().toISOString().slice(0, 10);
   return {
@@ -15,7 +15,7 @@ async function buildReport(): Promise<Report> {
   };
 }
 
-async function sendEmail(env: Env, { subject, text }: Report): Promise<void> {
+const sendEmail = async (env: Env, { subject, text }: Report): Promise<void> => {
   const res = await fetch("https://api.resend.com/emails", {
     method: "POST",
     headers: {
@@ -24,17 +24,18 @@ async function sendEmail(env: Env, { subject, text }: Report): Promise<void> {
     },
     body: JSON.stringify({ from: env.EMAIL_FROM, to: [env.EMAIL_TO], subject, text }),
   });
-  if (!res.ok) throw new Error(`Email failed: ${res.status} ${await res.text()}`);
+  if (!res.ok) {
+    throw new Error(`Email failed: ${res.status} ${await res.text()}`);
+  }
 }
 
 export default {
-  async scheduled(_controller, env, _ctx): Promise<void> {
+  async scheduled(_controller, env): Promise<void> {
     const report = await buildReport();
     await sendEmail(env, report);
     console.log("Email sent:", report.subject);
   },
 
-  // Manual trigger for testing: GET /run?key=<RUN_KEY secret>
   async fetch(request, env): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === "/run" && env.RUN_KEY && url.searchParams.get("key") === env.RUN_KEY) {
