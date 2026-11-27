@@ -5,11 +5,15 @@
   "compatibility_date": "2026-11-01",
   "triggers": {
     // Every minute
-    "crons": ["0 8 * * *"]
+    "crons": ["0 8 * * *"],
   },
   "vars": {
     "EMAIL_TO": "igino97@gmail.com",
-    "EMAIL_FROM": "Check Stocks <onboarding@resend.dev>"
+    "EMAIL_FROM": "Check Stocks <onboarding@resend.dev>",
+    "POSITIONS": [
+      { "symbol": "TTWO", "buyPrice": 199.29, "currency": "USD" },
+      { "symbol": "NVDA", "buyPrice": 172.65, "currency": "USD" },
+    ],
   },
-  "observability": { "enabled": true }
+  "observability": { "enabled": true },
 }

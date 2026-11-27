@@ -1,47 +1,119 @@
-// Daily cron worker: builds a report and emails it.
-// Requires secret RESEND_API_KEY (set with: npx wrangler secret put RESEND_API_KEY)
+// Daily cron worker: checks each position against its buy price and emails
+// while any stock is at or above the gain threshold.
+// Secrets (npx wrangler secret put <NAME>): RESEND_API_KEY, FINNHUB_API_KEY, RUN_KEY (optional)
+
+interface Position {
+  symbol: string;
+  buyPrice: number;
+  currency: string;
+}
+
+interface Result {
+  position: Position;
+  price: number;
+  gainPct: number;
+}
 
 interface Report {
   subject: string;
   text: string;
 }
 
-const buildReport = async (): Promise<Report> => {
-  // TODO: replace with real stock checks
-  const date = new Date().toISOString().slice(0, 10);
-  return {
-    subject: `Check stocks — ${date}`,
-    text: `Daily check ran on ${date}.\n\n(Stock logic not implemented yet.)`,
-  };
-}
+const THRESHOLD_PCT = 30;
 
-const sendEmail = async (env: Env, { subject, text }: Report): Promise<void> => {
+const fetchPrice = async (env: Env, symbol: string): Promise<number> => {
+  const url = new URL("https://finnhub.io/api/v1/quote");
+  url.searchParams.set("symbol", symbol);
+  url.searchParams.set("token", env.FINNHUB_API_KEY);
+
+  const res = await fetch(url);
+  if (!res.ok) {
+    throw new Error(
+      `Quote failed for ${symbol}: ${res.status} ${await res.text()}`,
+    );
+  }
+  const data = (await res.json()) as { c?: number };
+  if (!data.c) {
+    throw new Error(`No price for ${symbol}`);
+  }
+  return data.c;
+};
+
+const checkPositions = async (env: Env): Promise<Result[]> => {
+  const results: Result[] = [];
+  for (const position of env.POSITIONS as Position[]) {
+    const price = await fetchPrice(env, position.symbol);
+    const gainPct = ((price - position.buyPrice) / position.buyPrice) * 100;
+    results.push({ position, price, gainPct });
+  }
+  return results;
+};
+
+const formatLine = ({ position, price, gainPct }: Result): string =>
+  `${position.symbol}: bought ${position.buyPrice} ${position.currency}, now ${price.toFixed(2)} ${position.currency} (${gainPct >= 0 ? "+" : ""}${gainPct.toFixed(2)}%)`;
+
+const buildReport = (alerts: Result[], all: Result[]): Report => {
+  const symbols = alerts.map((a) => a.position.symbol).join(", ");
+  return {
+    subject: `Stocks up ${THRESHOLD_PCT}%+: ${symbols}`,
+    text: [
+      `These positions reached +${THRESHOLD_PCT}% from your buy price:`,
+      ...alerts.map(formatLine),
+      "",
+      "All positions:",
+      ...all.map(formatLine),
+    ].join("\n"),
+  };
+};
+
+const sendEmail = async (
+  env: Env,
+  { subject, text }: Report,
+): Promise<void> => {
   const res = await fetch("https://api.resend.com/emails", {
     method: "POST",
     headers: {
       Authorization: `Bearer ${env.RESEND_API_KEY}`,
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({ from: env.EMAIL_FROM, to: [env.EMAIL_TO], subject, text }),
+    body: JSON.stringify({
+      from: env.EMAIL_FROM,
+      to: [env.EMAIL_TO],
+      subject,
+      text,
+    }),
   });
   if (!res.ok) {
     throw new Error(`Email failed: ${res.status} ${await res.text()}`);
   }
-}
+};
+
+const run = async (env: Env): Promise<string> => {
+  const results = await checkPositions(env);
+  const alerts = results.filter((r) => r.gainPct >= THRESHOLD_PCT);
+  const summary = results.map(formatLine).join("\n");
+
+  if (alerts.length === 0) {
+    return `No alerts.\n${summary}`;
+  }
+
+  await sendEmail(env, buildReport(alerts, results));
+  return `Email sent for ${alerts.length} position(s).\n${summary}`;
+};
 
 export default {
   async scheduled(_controller, env): Promise<void> {
-    const report = await buildReport();
-    await sendEmail(env, report);
-    console.log("Email sent:", report.subject);
+    console.log(await run(env));
   },
 
   async fetch(request, env): Promise<Response> {
     const url = new URL(request.url);
-    if (url.pathname === "/run" && env.RUN_KEY && url.searchParams.get("key") === env.RUN_KEY) {
-      const report = await buildReport();
-      await sendEmail(env, report);
-      return new Response("Sent\n");
+    if (
+      url.pathname === "/run" &&
+      env.RUN_KEY &&
+      url.searchParams.get("key") === env.RUN_KEY
+    ) {
+      return new Response(`${await run(env)}\n`);
     }
     return new Response("check-stocks worker\n");
   },
