@@ -1,0 +1,15 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "check-stocks",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "triggers": {
+    // Once a day at 08:00 UTC
+    "crons": ["0 8 * * *"]
+  },
+  "vars": {
+    "EMAIL_TO": "igino97@gmail.com",
+    "EMAIL_FROM": "Check Stocks <onboarding@resend.dev>"
+  },
+  "observability": { "enabled": true }
+}

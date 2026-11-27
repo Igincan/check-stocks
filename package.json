@@ -1,0 +1,16 @@
+{
+  "name": "check-stocks",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --test-scheduled",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc",
+    "cf-typegen": "wrangler types"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2",
+    "wrangler": "^4"
+  }
+}
