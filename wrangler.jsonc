@@ -4,7 +4,6 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-11-01",
   "triggers": {
-    // Every minute
     "crons": ["0 8 * * *"],
   },
   "vars": {
