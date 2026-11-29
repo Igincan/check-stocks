@@ -14,6 +14,16 @@ interface Result {
   gainPct: number;
 }
 
+interface FailedResult {
+  position: Position;
+  error: string;
+}
+
+interface CheckOutcome {
+  results: Result[];
+  failed: FailedResult[];
+}
+
 interface Report {
   subject: string;
   text: string;
@@ -39,30 +49,52 @@ const fetchPrice = async (env: Env, symbol: string): Promise<number> => {
   return data.c;
 };
 
-const checkPositions = async (env: Env): Promise<Result[]> => {
+const checkPositions = async (env: Env): Promise<CheckOutcome> => {
   const results: Result[] = [];
+  const failed: FailedResult[] = [];
   for (const position of env.POSITIONS as Position[]) {
-    const price = await fetchPrice(env, position.symbol);
-    const gainPct = ((price - position.buyPrice) / position.buyPrice) * 100;
-    results.push({ position, price, gainPct });
+    try {
+      const price = await fetchPrice(env, position.symbol);
+      const gainPct = ((price - position.buyPrice) / position.buyPrice) * 100;
+      results.push({ position, price, gainPct });
+    } catch (err) {
+      // Isolate transient upstream failures (rate limits, 5xx, network blips)
+      // so one bad symbol can't swallow the whole report.
+      failed.push({
+        position,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
   }
-  return results;
+  return { results, failed };
 };
 
 const formatLine = ({ position, price, gainPct }: Result): string =>
   `${position.symbol}: bought ${position.buyPrice} ${position.currency}, now ${price.toFixed(2)} ${position.currency} (${gainPct >= 0 ? "+" : ""}${gainPct.toFixed(2)}%)`;
 
-const buildReport = (alerts: Result[], all: Result[]): Report => {
+const buildReport = (
+  alerts: Result[],
+  all: Result[],
+  failed: FailedResult[],
+): Report => {
   const symbols = alerts.map((a) => a.position.symbol).join(", ");
+  const lines = [
+    `These positions reached +${THRESHOLD_PCT}% from your buy price:`,
+    ...alerts.map(formatLine),
+    "",
+    "All positions:",
+    ...all.map(formatLine),
+  ];
+  if (failed.length > 0) {
+    lines.push(
+      "",
+      "Failed to fetch:",
+      ...failed.map((f) => `${f.position.symbol}: ${f.error}`),
+    );
+  }
   return {
     subject: `Stocks up ${THRESHOLD_PCT}%+: ${symbols}`,
-    text: [
-      `These positions reached +${THRESHOLD_PCT}% from your buy price:`,
-      ...alerts.map(formatLine),
-      "",
-      "All positions:",
-      ...all.map(formatLine),
-    ].join("\n"),
+    text: lines.join("\n"),
   };
 };
 
@@ -89,15 +121,18 @@ const sendEmail = async (
 };
 
 const run = async (env: Env): Promise<string> => {
-  const results = await checkPositions(env);
+  const { results, failed } = await checkPositions(env);
   const alerts = results.filter((r) => r.gainPct >= THRESHOLD_PCT);
-  const summary = results.map(formatLine).join("\n");
+  const summary = [
+    ...results.map(formatLine),
+    ...failed.map((f) => `${f.position.symbol}: FAILED (${f.error})`),
+  ].join("\n");
 
   if (alerts.length === 0) {
     return `No alerts.\n${summary}`;
   }
 
-  await sendEmail(env, buildReport(alerts, results));
+  await sendEmail(env, buildReport(alerts, results, failed));
   return `Email sent for ${alerts.length} position(s).\n${summary}`;
 };
 
